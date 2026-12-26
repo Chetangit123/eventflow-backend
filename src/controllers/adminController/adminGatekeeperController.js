@@ -1,19 +1,59 @@
-const QueryBuilder = require("../../services/queryBuilder");
 const AppError = require("../../utils/AppError");
 const { successRes } = require("../../utils/responseFormatter");
 const catchAsync = require("../../utils/catchAsync");
 const SuperAdminServices = require("../../services/superAdminServices");
 const User = require("../../models/User");
+const { isValidId } = require("../../utils/helper");
+const { assertEventAccess, getAccessibleEventIds } = require("../../helper/scopeHelper");
+
+async function getGatekeeperListFilter(reqUser) {
+    const filter = { role: "gatekeeper", isDeleted: false };
+    if (reqUser.role === "event_manager") {
+        const accessibleIds = await getAccessibleEventIds(reqUser);
+        filter.$or = [
+            { createdBy: reqUser._id },
+            ...(accessibleIds && accessibleIds.length ? [{ assignedEvents: { $in: accessibleIds } }] : [])
+        ];
+    }
+    return filter;
+}
+
+async function assertGatekeeperOwnership(reqUser, gatekeeper) {
+    if (reqUser.role === "superadmin") return true;
+    if (reqUser.role === "event_manager") {
+        if (String(gatekeeper.createdBy) === String(reqUser._id)) return true;
+        const accessible = await getAccessibleEventIds(reqUser);
+        const gkEvents = gatekeeper.assignedEvents || [];
+        const overlaps = accessible && gkEvents.some((evId) => accessible.some((accId) => String(accId) === String(evId)));
+        if (overlaps) return true;
+    }
+    throw new AppError("You do not have permission to manage this gatekeeper", 403);
+}
 
 exports.createGatekeeper = catchAsync(async (req, res, next) => {
     let creatorId = req.user._id;
-    const { name, email, password, phone } = req.body;
+    const { name, email, password, phone, assignedEvents = [], assignedGate = "Main Gate" } = req.body;
 
     if (!email || !password || !phone || !name) {
         return next(new AppError("Email, Password, Phone, and Name are required", 400));
     }
 
-    let newUser = await SuperAdminServices.createGatekeeper({ name, email, phone, password, creatorId });
+    const validEventIds = [...new Set((Array.isArray(assignedEvents) ? assignedEvents : []).filter((id) => isValidId(id)))];
+    if (req.user.role === "event_manager") {
+        for (const evId of validEventIds) {
+            await assertEventAccess(req.user, evId);
+        }
+    }
+
+    let newUser = await SuperAdminServices.createGatekeeper({
+        name,
+        email,
+        phone,
+        password,
+        creatorId,
+        assignedEvents: validEventIds,
+        assignedGate
+    });
 
     return successRes(res, 201, true, "Gatekeeper created successfully", newUser);
 });
@@ -22,14 +62,16 @@ exports.getAllGatekeepers = catchAsync(async (req, res, next) => {
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 10;
 
-    const qb = new QueryBuilder(User) // true = deleted bhi include karo
-        .filter({ role: "gatekeeper" })
-        .sort("-createdAt")
-        .paginate(page, limit);
+    const filter = await getGatekeeperListFilter(req.user);
+    const totalDocument = await User.countDocuments(filter);
+    const gatekeepers = await User.find(filter)
+        .populate("assignedEvents", "title startDate endDate")
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean();
 
-    const gatekeepers = await qb.exec();
-    const totalDocument = await qb.count();
-    const totalPages = Math.ceil(totalDocument / limit);
+    const totalPages = Math.ceil(totalDocument / limit) || 1;
 
     return successRes(res, 200, true, "Gatekeepers retrieved successfully", {
         data: gatekeepers,
@@ -42,49 +84,68 @@ exports.getAllGatekeepers = catchAsync(async (req, res, next) => {
 
 exports.getGatekeeper = catchAsync(async (req, res, next) => {
     const { gatekeeperId } = req.query;
-    const qb = new QueryBuilder(User);
-    const gatekeeper = await qb.findOne({ _id: gatekeeperId, role: "gatekeeper" }).exec();
+    const gatekeeper = await User.findOne({ _id: gatekeeperId, role: "gatekeeper", isDeleted: false })
+        .populate("assignedEvents", "title startDate endDate")
+        .lean();
     if (!gatekeeper) {
         return next(new AppError("Gatekeeper not found", 404));
     }
+    await assertGatekeeperOwnership(req.user, gatekeeper);
     return successRes(res, 200, true, "Gatekeeper retrieved successfully", gatekeeper);
 });
 
 exports.blockUnblockGatekeeper = catchAsync(async (req, res, next) => {
     const { gatekeeperId } = req.body;
-    const qb = new QueryBuilder(User);
-    const gatekeeper = await qb.findOne({ _id: gatekeeperId, role: "gatekeeper" }).exec();
+    const gatekeeper = await User.findOne({ _id: gatekeeperId, role: "gatekeeper", isDeleted: false });
     if (!gatekeeper) {
         return next(new AppError("Gatekeeper not found", 404));
     }
+    await assertGatekeeperOwnership(req.user, gatekeeper);
     gatekeeper.isBlocked = !gatekeeper.isBlocked;
     await gatekeeper.save();
     return successRes(res, 200, true, "Gatekeeper updated successfully", gatekeeper);
 });
 
 exports.updateGatekeeperProfile = catchAsync(async (req, res, next) => {
-    const { name, email, phone, gatekeeperId } = req.body;
-    const qb = new QueryBuilder(User);
-    const gatekeeper = await qb.findOne({ _id: gatekeeperId, role: "gatekeeper" }).exec();
+    const { name, email, phone, gatekeeperId, assignedEvents, assignedGate } = req.body;
+    const gatekeeper = await User.findOne({ _id: gatekeeperId, role: "gatekeeper", isDeleted: false });
     if (!gatekeeper) {
         return next(new AppError("Gatekeeper not found", 404));
     }
+    await assertGatekeeperOwnership(req.user, gatekeeper);
     if (gatekeeper.isBlocked) return next(new AppError("This account is blocked", 401));
-    gatekeeper.name = name;
-    gatekeeper.email = email;
-    gatekeeper.phone = phone;
+
+    if (name !== undefined) gatekeeper.name = name;
+    if (email !== undefined) gatekeeper.email = email;
+    if (phone !== undefined) gatekeeper.phone = phone;
+    if (assignedGate !== undefined) gatekeeper.assignedGate = assignedGate || "Main Gate";
+
+    if (assignedEvents !== undefined) {
+        const validEventIds = [...new Set((Array.isArray(assignedEvents) ? assignedEvents : []).filter((id) => isValidId(id)))];
+        if (req.user.role === "event_manager") {
+            for (const evId of validEventIds) {
+                await assertEventAccess(req.user, evId);
+            }
+        }
+        gatekeeper.assignedEvents = validEventIds;
+    }
+
     await gatekeeper.save();
-    return successRes(res, 200, true, "Gatekeeper updated successfully", gatekeeper);
+    const populated = await User.findById(gatekeeper._id)
+        .populate("assignedEvents", "title startDate endDate")
+        .lean();
+
+    return successRes(res, 200, true, "Gatekeeper updated successfully", populated || gatekeeper);
 });
 
 exports.deleteGatekeeper = catchAsync(async (req, res, next) => {
     const gatekeeperId = req?.body?.gatekeeperId;
     if (!gatekeeperId) return next(new AppError("Gatekeeper id is required", 400));
-    const qb = new QueryBuilder(User);
-    const gatekeeper = await qb.findOne({ _id: gatekeeperId, role: "gatekeeper" }).exec();
+    const gatekeeper = await User.findOne({ _id: gatekeeperId, role: "gatekeeper", isDeleted: false });
     if (!gatekeeper) {
         return next(new AppError("Gatekeeper not found", 404));
     }
+    await assertGatekeeperOwnership(req.user, gatekeeper);
     gatekeeper.isDeleted = true;
     gatekeeper.deletedAt = Date.now();
     await gatekeeper.save();
@@ -92,10 +153,18 @@ exports.deleteGatekeeper = catchAsync(async (req, res, next) => {
 });
 
 exports.searchGateKeeper = catchAsync(async (req, res, next) => {
-    const { search } = req.query;
-    const qb = new QueryBuilder(User)
-        .filter({ role: "gatekeeper" })
-        .search(search, ["name", "email", "phone"]);
-    const eventManagers = await qb.exec();
-    return successRes(res, 200, true, "Event managers retrieved successfully", eventManagers);
+    const { search = "" } = req.query;
+    const baseFilter = await getGatekeeperListFilter(req.user);
+    const regex = new RegExp(search.trim(), "i");
+    const gatekeepers = await User.find({
+        ...baseFilter,
+        $and: [
+            ...(baseFilter.$or ? [{ $or: baseFilter.$or }] : []),
+            { $or: [{ name: regex }, { email: regex }, { phone: regex }, { assignedGate: regex }] }
+        ]
+    })
+        .populate("assignedEvents", "title startDate endDate")
+        .sort({ createdAt: -1 })
+        .lean();
+    return successRes(res, 200, true, "Gatekeepers retrieved successfully", gatekeepers);
 });

@@ -10,6 +10,8 @@ const GatekeeperScanSchema = new Schema({
     eventSession: { type: Schema.Types.ObjectId, ref: 'EventSession' },
     event: { type: Schema.Types.ObjectId, ref: 'Event' },
     scannedAt: { type: Date, default: Date.now },
+    gate: { type: String, trim: true, default: 'Main Gate' },
+    attendeeName: { type: String, trim: true, default: '' },
     result: { type: String, enum: ['valid', 'invalid', 'already_scanned', 'expired', 'not_found'], required: true },
     notes: String
 }, { timestamps: true });

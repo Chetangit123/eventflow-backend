@@ -4,22 +4,23 @@ const AppError = require("../../utils/AppError");
 const catchAsync = require("../../utils/catchAsync");
 
 module.exports.getAllContactUs = catchAsync(async (req, res, next) => {
-    let { page, type } = req.query;
-    let limit  = 10;
-    let skip = (page - 1) * limit;
-    let query = {};
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const { type } = req.query;
+    const skip = (page - 1) * limit;
+    const query = {};
     if (type) {
         query.status = type;
     }
 
-    const [totalContactUs, contactUs] = Promise.all([
+    const [totalContactUs, contactUs] = await Promise.all([
         ContactUs.countDocuments({ ...query }),
         ContactUs.find({ ...query }).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    ])
+    ]);
     return successRes(res, 200, true, "Contact Us fetched successfully", {
         totalContactUs,
-        pageNo: Number(page),
-        limit: Number(limit),
+        pageNo: page,
+        limit,
         totalPages: Math.ceil(totalContactUs / limit),
         data: contactUs,
     });

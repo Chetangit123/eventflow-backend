@@ -1,7 +1,6 @@
-// models/User.js
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const validator = require('validator'); // for email, phone validations
+const validator = require('validator');
 const { Schema } = mongoose;
 const softDelete = require('../utils/softDelete');
 
@@ -21,7 +20,7 @@ const UserSchema = new Schema({
         trim: true,
         validate: {
             validator: function (v) {
-                return !v || validator.isEmail(v); // allow null but validate format if present
+                return !v || validator.isEmail(v);
             },
             message: 'Invalid email format'
         }
@@ -33,15 +32,15 @@ const UserSchema = new Schema({
         trim: true,
         validate: {
             validator: function (v) {
-                return !v || validator.isMobilePhone(v, 'any'); // allow null but validate if present
+                return !v || validator.isMobilePhone(v, 'any');
             },
             message: 'Invalid phone number format'
         }
     },
     passwordHash: {
         type: String,
-        minlength: [6, 'Password must be at least 6 characters long'], // check before hashing
-        select: false // do not return in queries by default
+        minlength: [6, 'Password must be at least 6 characters long'],
+        select: false
     },
     role: {
         type: String,
@@ -49,7 +48,7 @@ const UserSchema = new Schema({
         default: 'user'
     },
     permissions: {
-        type: [String], // e.g. ["event:view", "ticket:create"]
+        type: [String],
         default: []
     },
     isVerified: { type: Boolean, default: false },
@@ -74,16 +73,17 @@ const UserSchema = new Schema({
             message: 'Invalid profile picture URL'
         }
     },
-    addresses: [{ type: Schema.Types.ObjectId, ref: 'Address' }],
     signupMethod: {
         type: String,
         enum: ['email', 'google'],
         default: 'email'
     },
+    savedEvents: [{ type: Schema.Types.ObjectId, ref: 'Event' }],
+    assignedEvents: [{ type: Schema.Types.ObjectId, ref: 'Event' }],
+    assignedGate: { type: String, trim: true, default: 'Main Gate' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' }
 }, { timestamps: true });
 
-// ✅ Hash password before save
 UserSchema.pre('save', async function (next) {
     if (!this.isModified('passwordHash')) return next();
     if (this.passwordHash) {
@@ -93,7 +93,6 @@ UserSchema.pre('save', async function (next) {
     next();
 });
 
-// ✅ Compare password method
 UserSchema.methods.comparePassword = async function (password) {
     return bcrypt.compare(password, this.passwordHash);
 };
@@ -101,7 +100,7 @@ UserSchema.methods.comparePassword = async function (password) {
 UserSchema.methods.changedPasswordAfter = function (JWTTimestamp) {
     if (this.passwordChangedAt) {
         const changedTimestamp = parseInt(this.passwordChangedAt.getTime() / 1000, 10);
-        return JWTTimestamp < changedTimestamp; // true => password changed after token issued
+        return JWTTimestamp < changedTimestamp;
     }
     return false;
 };

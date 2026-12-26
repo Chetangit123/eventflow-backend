@@ -1,10 +1,8 @@
 const User = require("../../models/User");
-const Address = require("../../models/Address");
 const catchAsync = require("../../utils/catchAsync");
 const AppError = require("../../utils/AppError");
 const { successRes } = require("../../utils/responseFormatter");
 const { signToken } = require("../../utils/jwt");
-const bcrypt = require('bcryptjs');
 const buildAggregationPipeline = require("../../utils/buildAggregationPipeline");
 const UserService = require("../../services/userServices");
 const { default: mongoose } = require("mongoose");
@@ -24,15 +22,15 @@ exports.createUser = catchAsync(async (req, res, next) => {
 });
 
 exports.uploadAvatar = catchAsync(async (req, res, next) => {
-    let file = req.file;
-    let fileUrl = `${ENVIRONMENT.IMAGE_FILE_PATH}/userAvatar/${file.filename}`;
-    let response = {
+    const file = req.file;
+    if (!file) return next(new AppError("No file uploaded", 400));
+    const fileUrl = `${ENVIRONMENT.IMAGE_FILE_PATH}/userAvatar/${file.filename}`;
+    const response = {
         ...file,
         url: fileUrl,
-    }
+    };
     return successRes(res, 201, true, "File uploaded successfully", response);
 });
-
 
 exports.verifyEmailWithLink = catchAsync(async (req, res, next) => {
     const { token } = req.body;
@@ -55,13 +53,12 @@ exports.loginUser = catchAsync(async (req, res, next) => {
     }
 
     const qb = new QueryBuilder(User);
-    const user = await qb.findOne({ email }).select('+passwordHash').exec();
+    const user = await qb.findOne({ email: String(email).toLowerCase().trim() }).select('+passwordHash').exec();
     if (!user || !(await user.comparePassword(password))) {
         return next(new AppError("Invalid email or password", 401));
     }
 
     if (!user.isVerified) return next(new AppError("Please verify your email", 401));
-
     if (user.isBlocked) return next(new AppError("Your account has been blocked", 401));
 
     const token = signToken(user._id, user.email, user.role);
@@ -77,7 +74,7 @@ exports.loginAdmin = catchAsync(async (req, res, next) => {
     }
 
     const qb = new QueryBuilder(User);
-    const user = await qb.findOne({ email }).select('+passwordHash').exec();
+    const user = await qb.findOne({ email: String(email).toLowerCase().trim() }).select('+passwordHash').exec();
     if (!user || !(await user.comparePassword(password))) {
         return next(new AppError("Invalid email or password", 401));
     }
@@ -101,14 +98,6 @@ exports.getUserProfile = catchAsync(async (req, res, next) => {
 
     const aggregationPipeline = buildAggregationPipeline({
         match: { _id: new mongoose.Types.ObjectId(userId) },
-        lookups: [
-            {
-                from: "addresses",
-                localField: "addresses",
-                foreignField: "_id",
-                as: "addresses"
-            }
-        ],
         project: {
             passwordHash: 0,
             verificationToken: 0,
@@ -128,11 +117,19 @@ exports.getUserProfile = catchAsync(async (req, res, next) => {
 
 exports.updateUserProfile = catchAsync(async (req, res, next) => {
     const userId = req?.user?.id;
-    const { name, email, phone } = req.body;
+    const { name, email, phone, profilePic, avatar } = req.body;
 
     if (!userId) return next(new AppError("User not found", 404));
 
-    const user = await User.findByIdAndUpdate(userId, { name, email, phone }, { new: true });
+    const updateFields = {};
+    if (name !== undefined) updateFields.name = name;
+    if (email !== undefined) updateFields.email = email;
+    if (phone !== undefined) updateFields.phone = phone;
+    if (profilePic !== undefined || avatar !== undefined) {
+        updateFields.profilePic = profilePic || avatar;
+    }
+
+    const user = await User.findByIdAndUpdate(userId, updateFields, { new: true });
 
     return successRes(res, 200, true, "User profile updated successfully", user);
 });
@@ -144,7 +141,6 @@ exports.changePassword = catchAsync(async (req, res, next) => {
     if (!userId) return next(new AppError("User not found", 404));
 
     const user = await User.findById(userId).select("+passwordHash");
-
     if (!user) return next(new AppError("User not found", 404));
 
     if (!(await user.comparePassword(currentPassword))) {
@@ -161,12 +157,12 @@ exports.changePassword = catchAsync(async (req, res, next) => {
 exports.forgetPassowrd = catchAsync(async (req, res, next) => {
     const email = req?.body?.email;
     if (!email) return next(new AppError("Email is required", 400));
-    const user = await UserService.forgetPassowrd(email);
+    await UserService.forgetPassowrd(email);
     return successRes(res, 200, true, "Password reset link sent successfully", null);
 });
 
 exports.resetPassword = catchAsync(async (req, res, next) => {
     const { token, password } = req.body;
-    const user = await UserService.resetPassword(token, password);
+    await UserService.resetPassword(token, password);
     return successRes(res, 200, true, "Password reset successfully", null);
 });

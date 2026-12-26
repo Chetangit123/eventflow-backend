@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const eventManagementController = require("../controllers/commonController/eventManagementController");
 const ticketManagementController = require("../controllers/commonController/ticketManagementController");
+const adminCategoryController = require("../controllers/adminController/adminCategoryController");
 const { protect } = require("../utils/jwt");
 const { validateBody } = require("../middlewares/validate");
 const eventValidation = require("../validations/eventValidation");
@@ -15,8 +16,12 @@ router.get('/get-event', protect('superadmin', 'event_manager'), eventManagement
 router.put('/change-event-status', protect('superadmin', 'event_manager'), eventManagementController.changeEventStatus);
 router.put('/update-event', protect('superadmin', 'event_manager'), validateBody(eventValidation.updateEvent), eventManagementController.updateEvent);
 router.put('/delete-event', protect('superadmin', 'event_manager'), eventManagementController.deleteEvent);
-/** Event Session Management */
+router.put('/reorder-events', protect('superadmin', 'event_manager'), validateBody(eventValidation.reorderEventsSchema), eventManagementController.reorderEvents);
+router.get('/event-display-settings', protect('superadmin', 'event_manager'), eventManagementController.getEventDisplaySettings);
+router.put('/event-display-settings', protect('superadmin'), eventManagementController.updateEventDisplaySettings);
+router.get('/get-categories', protect('superadmin', 'event_manager'), adminCategoryController.getCategories);
 
+/** Event Session Management */
 router.post('/create-event-session', protect('superadmin', 'event_manager'), validateBody(eventValidation.createEventSession), eventManagementController.createEventSession);
 router.get('/get-session-by-id', protect('superadmin', 'event_manager'), eventManagementController.getEventSessionBySessionId);
 router.put('/delete-event-session', protect('superadmin', 'event_manager'), eventManagementController.deleteEventSession);
@@ -25,15 +30,10 @@ router.put('/update-event-session', protect('superadmin', 'event_manager'), vali
 router.put('/update-event-session-status', protect('superadmin', 'event_manager'), eventManagementController.updateEventSessionStatus);
 
 /** Scanned History */
-//
 router.get('/get-gatekeeper-scanned-history', protect('superadmin', 'event_manager'), eventManagementController.getGatekeeperScannedHistory);
 
-/**===================== Ticket Management==================== */
-
+/** Ticket Management */
 router.get('/get-tickets-by-session-id', protect('superadmin', 'event_manager'), ticketManagementController.getTicketsBySessionId);
 router.get('/get-ticket-by-id', protect('superadmin', 'event_manager'), ticketManagementController.getTicketById);
-// router.put('/change-ticket-status', protect('superadmin', 'event_manager'), eventManagementController.changeTicketStatus);
-
-
 
 module.exports = router;

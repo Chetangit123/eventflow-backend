@@ -11,6 +11,9 @@ exports.createOrUpdatePolicy = catchAsync(async (req, res, next) => {
   if (!type || !title || !content) {
     return next(new AppError("Type, Title and Content are required", 400));
   }
+  if (!["privacy_policy", "terms_conditions"].includes(type)) {
+    return next(new AppError("Type must be privacy_policy or terms_conditions", 400));
+  }
 
   // Check if already exists
   let doc = await legalSchema.findOne({ type });

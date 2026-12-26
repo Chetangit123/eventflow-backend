@@ -6,6 +6,7 @@ const QueryBuilder = require("../../services/queryBuilder");
 const Razorpay = require("razorpay");
 const { successRes } = require("../../utils/responseFormatter");
 const AppError = require("../../utils/AppError");
+const ENVIRONMENT = require("../../config/env");
 
 const searchBookings = catchAsync(async (req, res, next) => {
     const { q } = req.query;
@@ -34,7 +35,7 @@ const searchBookings = catchAsync(async (req, res, next) => {
     const bookingsQb = new QueryBuilder(TicketBooking)
         .filter({ user: { $in: userIds }, generatedBy: "user" })
         .populate("user", "name email phone")
-        .populate("event", "name")
+        .populate("event", "title")
         .populate("eventSession", "date specialNameOfDay")
 
     const bookings = await bookingsQb.exec();
@@ -42,10 +43,12 @@ const searchBookings = catchAsync(async (req, res, next) => {
 });
 
 
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID,
-    key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
+const razorpay = ENVIRONMENT.RAZORPAY_KEY_ID && ENVIRONMENT.RAZORPAY_KEY_SECRET
+    ? new Razorpay({
+        key_id: ENVIRONMENT.RAZORPAY_KEY_ID,
+        key_secret: ENVIRONMENT.RAZORPAY_KEY_SECRET,
+    })
+    : null;
 
 const checkPaymentStatus = catchAsync(async (req, res, next) => {
     const bookingId = req.query?.bookingId;
@@ -56,14 +59,22 @@ const checkPaymentStatus = catchAsync(async (req, res, next) => {
     if (!booking.razorpayOrderId) {
         return next(new AppError("Razorpay order id not found", 404));
     }
+    if (!razorpay) {
+        return next(new AppError("Payment gateway is not configured", 500));
+    }
 
-    const payments = await razorpay.orders.fetchPayments(booking.razorpayOrderId);
-    const capturedPayment = payments.items.find(p => p.status === "captured");
-    return successRes(res, 200, true, "Payment status fetched successfully", {
-        paymentStatus: capturedPayment ? "paid" : "pending",
-        razorpayPaymentId: capturedPayment ? capturedPayment.id : null,
-        raw: payments.items
-    })
+    try {
+        const payments = await razorpay.orders.fetchPayments(booking.razorpayOrderId);
+        const capturedPayment = payments.items.find(p => p.status === "captured");
+        return successRes(res, 200, true, "Payment status fetched successfully", {
+            paymentStatus: capturedPayment ? "paid" : "pending",
+            razorpayPaymentId: capturedPayment ? capturedPayment.id : null,
+            raw: payments.items
+        });
+    } catch (err) {
+        const desc = err?.error?.description || err?.message || "Razorpay lookup failed";
+        return next(new AppError(`Payment gateway error: ${desc}`, err?.statusCode === 401 ? 502 : 500));
+    }
 });
 
 const updatePaymentStatus = catchAsync(async (req, res, next) => {
@@ -100,8 +111,11 @@ const updatePaymentStatus = catchAsync(async (req, res, next) => {
 });
 
 const getOverallPayments = catchAsync(async (req, res, next) => {
+    if (!razorpay) {
+        return next(new AppError("Payment gateway is not configured", 500));
+    }
     let totalPaid = 0;
-    let page = 2;
+    let page = 1;
     const pageSize = 50; // Razorpay pagination
 
     try {
@@ -126,8 +140,9 @@ const getOverallPayments = catchAsync(async (req, res, next) => {
 
         return successRes(res, 200, true, "Total captured payments fetched", { totalPaid });
     } catch (err) {
-        console.error("Error fetching overall payments:", err.message);
-        return next(new AppError("Failed to fetch total payments from Razorpay", 500));
+        const desc = err?.error?.description || err?.message || "Razorpay API error";
+        console.error("Error fetching overall payments:", desc);
+        return next(new AppError(`Failed to fetch total payments from Razorpay: ${desc}`, err?.statusCode === 401 ? 502 : 500));
     }
 });
 

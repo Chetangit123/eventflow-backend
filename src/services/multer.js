@@ -1,10 +1,8 @@
-// utils/uploader.js
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
 const { successRes } = require("../utils/responseFormatter");
 
-// 🔹 Ensure or optionally clean upload folder
 const prepareFolder = (folder, clean = false) => {
     if (!fs.existsSync(folder)) {
         fs.mkdirSync(folder, { recursive: true });
@@ -15,11 +13,12 @@ const prepareFolder = (folder, clean = false) => {
     }
 };
 
-// 🔹 MIME → Extension map
 const mimeToExt = {
     "image/jpeg": "jpg",
     "image/png": "png",
+    "image/webp": "webp",
     "image/gif": "gif",
+    "image/svg+xml": "svg",
     "application/pdf": "pdf",
     "application/msword": "doc",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
@@ -28,16 +27,13 @@ const mimeToExt = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
     "text/csv": "csv",
     "application/json": "json",
-    "application/zip": "zip",
-    "application/x-rar-compressed": "rar",
 };
 
-// 🔹 Factory to create multer instance
 const createMulter = (options = {}) => {
     const {
         folder = "uploads/miscellaneous",
-        fileSize = 10 * 1024 * 1024, // 10 MB
-        fileTypes = /jpeg|jpg|png|pdf|doc|docx|txt|xls|xlsx|csv|json|zip|rar/,
+        fileSize = 10 * 1024 * 1024,
+        fileTypes = /jpeg|jpg|png|webp|svg|pdf|doc|docx|txt|xls|xlsx|csv|json/,
         cleanFolder = false,
     } = options;
 
@@ -46,7 +42,7 @@ const createMulter = (options = {}) => {
     const storage = multer.diskStorage({
         destination: (req, file, cb) => cb(null, folder),
         filename: (req, file, cb) => {
-            const ext = mimeToExt[file.mimetype] || path.extname(file.originalname);
+            const ext = mimeToExt[file.mimetype] || path.extname(file.originalname).replace(".", "");
             const fileName = `${Date.now()}-${Math.round(Math.random() * 1e9)}.${ext}`;
             cb(null, fileName);
         },
@@ -54,9 +50,7 @@ const createMulter = (options = {}) => {
 
     const fileFilter = (req, file, cb) => {
         if (!fileTypes.test(file.mimetype)) {
-            return cb(
-                new Error(`Only files of type ${fileTypes.toString()} are allowed`)
-            );
+            return cb(new Error(`Only files of type ${fileTypes.toString()} are allowed`));
         }
         cb(null, true);
     };
@@ -68,7 +62,6 @@ const createMulter = (options = {}) => {
     });
 };
 
-// 🔹 Wrapper to simplify single/multiple/fields/any
 const uploader = (mode, fieldName, options = {}, maxCountOrFields) => {
     const upload = createMulter(options);
 
@@ -107,29 +100,36 @@ const uploader = (mode, fieldName, options = {}, maxCountOrFields) => {
     };
 };
 
-// 🔹 Centralized exports
 module.exports = {
-    // generic
     uploader,
 
-    // pre-configured shortcuts
     uploadBannerImage: uploader("single", "image", {
         folder: "uploads/eventBanners",
-        fileTypes: /jpeg|jpg|png/,
+        fileTypes: /jpeg|jpg|png|webp/,
     }),
 
     uploadEventImages: uploader("array", "images", {
         folder: "uploads/eventImages",
-        fileTypes: /jpeg|jpg|png/,
-    }, 5),
+        fileTypes: /jpeg|jpg|png|webp/,
+    }, 8),
 
     uploadUserProfile: uploader("single", "image", {
         folder: "uploads/userAvatar",
-        fileTypes: /jpeg|jpg|png/,
+        fileTypes: /jpeg|jpg|png|webp/,
     }),
 
-    uploadProductImage: uploader("array", "images", {
-        folder: "uploads/productImages",
-        fileTypes: /jpeg|jpg|png/,
-    }, 5),
+    uploadCategoryIcon: uploader("single", "image", {
+        folder: "uploads/categoryIcons",
+        fileTypes: /jpeg|jpg|png|webp|svg/,
+    }),
+
+    uploadSiteAsset: uploader("single", "image", {
+        folder: "uploads/siteAssets",
+        fileTypes: /jpeg|jpg|png|webp|svg/,
+    }),
+
+    uploadOperationAsset: uploader("single", "file", {
+        folder: "uploads/operations",
+        fileTypes: /jpeg|jpg|png|webp|svg|pdf|doc|docx|xls|xlsx|csv/,
+    }),
 };

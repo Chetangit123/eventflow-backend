@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "nodemon server.js",
-    "seedAdmin": "node src/seeders/seedAdmin.js"
+    "seedAdmin": "node src/seeders/seedAdmin.js",
+    "seedDemo": "node src/seeders/seedDemoData.js"
   },
   "keywords": [],
   "author": "",

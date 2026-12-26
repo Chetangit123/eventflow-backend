@@ -70,6 +70,16 @@ web_modules/
 .env.*
 !.env.example
 
+# Runtime generated/uploaded media (keep seeded assets)
+uploads/tickets/
+uploads/siteAssets/
+uploads/eventBanners/
+uploads/eventImages/
+uploads/userAvatar/
+uploads/categoryIcons/
+uploads/operations/
+uploads/miscellaneous/
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

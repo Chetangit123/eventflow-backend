@@ -4,19 +4,26 @@ const AppError = require("../../utils/AppError");
 const catchAsync = require("../../utils/catchAsync");
 const { capitalizeWords } = require("../../utils/helper");
 const { successRes } = require("../../utils/responseFormatter");
+const ENVIRONMENT = require("../../config/env");
+
+const uploadCategoryIcon = catchAsync(async (req, res, next) => {
+    const file = req.file;
+    if (!file) return next(new AppError("No file uploaded", 400));
+    const fileUrl = `${ENVIRONMENT.IMAGE_FILE_PATH}/categoryIcons/${file.filename}`;
+    return successRes(res, 201, true, "Icon uploaded successfully", { ...file, url: fileUrl });
+});
 
 const createCategory = catchAsync(async (req, res, next) => {
-    let { name, description, icon, parent } = req.body;
+    let { name, description, icon, color, sortOrder, parent, isActive } = req.body;
 
-    name = name.trim();
+    name = String(name || "").trim();
     if (!name) {
         return next(new AppError("Category name is required", 400));
     }
-    let capitalizedName = capitalizeWords(name);
 
-    // 🔍 Check duplicate (case-insensitive)
     const existingCategory = await Category.findOne({
-        name: { $regex: new RegExp("^" + name + "$", "i") }
+        name: { $regex: new RegExp(`^${name}$`, "i") },
+        isDeleted: false
     });
 
     if (existingCategory) {
@@ -24,19 +31,32 @@ const createCategory = catchAsync(async (req, res, next) => {
     }
 
     const category = await Category.create({
-        name: capitalizedName,
-        description,
+        name: capitalizeWords(name),
+        description: description || "",
         icon: icon || null,
-        parent: parent || null
+        color: color || "#7c3aed",
+        sortOrder: Number(sortOrder) || 0,
+        parent: parent || null,
+        isActive: isActive !== undefined ? Boolean(isActive) : true
     });
 
-    return successRes(res, 201, true, "Category created successfully", category);
+    return successRes(res, 201, true, "Event category created successfully", category);
 });
 
 const getCategories = catchAsync(async (req, res, next) => {
-    let qb = new QueryBuilder(Category);
-    let categories = await qb.filter().sort("-createdAt").exec();
-    return successRes(res, 200, true, "Categories retrieved successfully", categories);
+    const { search, activeOnly } = req.query;
+    const filter = {};
+    if (activeOnly === "true") {
+        filter.isActive = true;
+    }
+
+    const qb = new QueryBuilder(Category).filter(filter);
+    if (search && search.trim()) {
+        qb.search(search.trim(), ["name", "description"]);
+    }
+
+    const categories = await qb.sort({ sortOrder: 1, createdAt: -1 }).exec();
+    return successRes(res, 200, true, "Event categories retrieved successfully", categories);
 });
 
 const getCategory = catchAsync(async (req, res, next) => {
@@ -51,19 +71,24 @@ const getCategory = catchAsync(async (req, res, next) => {
 });
 
 const updateCategory = catchAsync(async (req, res, next) => {
-    const { categoryId } = req.body;
+    const { categoryId, name, description, icon, color, sortOrder, parent, isActive } = req.body;
     if (!categoryId) return next(new AppError("Category id is required", 400));
     const qb = new QueryBuilder(Category);
     const category = await qb.findOne({ _id: categoryId }).exec();
     if (!category) {
         return next(new AppError("Category not found", 404));
     }
-    category.name = req.body.name || category.name;
-    category.description = req.body.description || category.description;
-    category.icon = req.body.icon || category.icon;
-    category.parent = req.body.parent || category.parent;
+
+    if (name !== undefined) category.name = capitalizeWords(String(name).trim());
+    if (description !== undefined) category.description = description;
+    if (icon !== undefined) category.icon = icon;
+    if (color !== undefined) category.color = color;
+    if (sortOrder !== undefined) category.sortOrder = Number(sortOrder) || 0;
+    if (parent !== undefined) category.parent = parent || null;
+    if (isActive !== undefined) category.isActive = Boolean(isActive);
+
     await category.save();
-    return successRes(res, 200, true, "Category updated successfully", category);
+    return successRes(res, 200, true, "Event category updated successfully", category);
 });
 
 const deleteCategory = catchAsync(async (req, res, next) => {
@@ -77,8 +102,14 @@ const deleteCategory = catchAsync(async (req, res, next) => {
     category.isDeleted = true;
     category.deletedAt = Date.now();
     await category.save();
-    return successRes(res, 200, true, "Category deleted successfully", category);
+    return successRes(res, 200, true, "Event category deleted successfully", category);
 });
 
-
-module.exports = { createCategory, getCategories, getCategory, updateCategory, deleteCategory };
+module.exports = {
+    uploadCategoryIcon,
+    createCategory,
+    getCategories,
+    getCategory,
+    updateCategory,
+    deleteCategory
+};
